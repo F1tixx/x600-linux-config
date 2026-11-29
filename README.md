@@ -59,10 +59,11 @@ Reapply it and reconnect:
 ```bash
 sudo install -m 644 90-m8mouse.rules /etc/udev/rules.d/90-m8mouse.rules
 sudo udevadm control --reload-rules
-sudo udevadm trigger --action=add
+sudo udevadm trigger --action=add --subsystem-match=usb
+sudo udevadm trigger --action=add --subsystem-match=hidraw
 ```
 
-Use `--action=add` (not a plain `trigger`) so logind applies the `uaccess` ACL to the already-plugged USB and hidraw nodes.
+Use `--action=add` (not a plain `trigger`) and trigger both the USB parent and the hidraw child — they get separate `uaccess` ACLs. If the mouse is re-enumerated later, run the two trigger commands again (or rerun `./install.sh`).
 
 **"Mouse disconnected"** — check `lsusb | grep 1bcf:08a0`.
 

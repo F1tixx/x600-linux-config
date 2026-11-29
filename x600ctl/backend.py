@@ -56,9 +56,9 @@ SPEEDS = tuple(range(1, 9))
 MIN_REPORT = LED_ADDR + 2
 
 PERMISSION_HINT = (
-    "Permission denied to the mouse. Install the udev rule once, then reconnect it:\n"
-    "  ./install.sh\n"
-    "  sudo udevadm trigger --action=add"
+    "Permission denied to the mouse. Reapply the udev ACLs (both nodes):\n"
+    "  sudo udevadm trigger --action=add --subsystem-match=usb\n"
+    "  sudo udevadm trigger --action=add --subsystem-match=hidraw"
 )
 
 

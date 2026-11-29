@@ -25,7 +25,9 @@ echo "Installing the udev rule (one-time, needs sudo)..."
 $SUDO install -m 644 "$ROOT/90-m8mouse.rules" /etc/udev/rules.d/90-m8mouse.rules
 $SUDO udevadm control --reload-rules
 # --action=add is needed so logind applies uaccess ACLs to already-plugged devices.
-$SUDO udevadm trigger --action=add || true
+# Trigger both nodes: the USB parent and the hidraw child get separate ACLs.
+$SUDO udevadm trigger --action=add --subsystem-match=usb || true
+$SUDO udevadm trigger --action=add --subsystem-match=hidraw || true
 echo "Udev rule installed. The mouse should now work without sudo."
 
 mkdir -p "$HOME/.local/share/applications"
