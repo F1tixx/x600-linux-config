@@ -81,6 +81,37 @@ class EncodeTests(unittest.TestCase):
                 backend.encode(RAW, **kwargs)
 
 
+class ButtonMapTests(unittest.TestCase):
+    def test_decodes_both_maps(self):
+        maps = backend.decode_buttons(RAW)
+        self.assertEqual(maps["A"][:5], (
+            "Left click", "Middle click", "Right click", "Back", "Forward"
+        ))
+        self.assertEqual(maps["B"][:2], ("Left click", "Middle click"))
+        self.assertTrue(maps["B"][2].startswith("Action 03"))
+        self.assertEqual(len(maps["A"]), len(maps["B"]))
+
+    def test_rejects_short_report(self):
+        with self.assertRaises(backend.DeviceError):
+            backend.decode_buttons(RAW[:0x60])
+
+
+class DefaultsTests(unittest.TestCase):
+    def test_defaults_match_baseline(self):
+        self.assertEqual(backend.default_config(), backend.decode(RAW))
+
+    @patch("x600ctl.backend._upload")
+    def test_restore_defaults_verifies(self, upload):
+        upload.return_value = backend.decode(RAW)
+        self.assertEqual(backend.restore_defaults(), backend.decode(RAW))
+
+    @patch("x600ctl.backend._upload")
+    def test_restore_defaults_rejects_mismatch(self, upload):
+        upload.return_value = backend.decode(backend.encode(RAW, active_dpi=1))
+        with self.assertRaises(backend.DeviceError):
+            backend.restore_defaults()
+
+
 class ApplyTests(unittest.TestCase):
     @patch("x600ctl.backend._upload")
     @patch("x600ctl.backend.read_config")

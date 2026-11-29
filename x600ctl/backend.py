@@ -29,6 +29,19 @@ DPI_STAGE_COUNT = 6
 ACTIVE_DPI_ADDR = 0x30
 LED_ADDR = 0x32
 
+# The two onboard button maps are 9 three-byte entries each. Only the
+# mouse-button action type is decoded by name; other actions are shown as raw
+# bytes rather than guessed at.
+BUTTON_MAP_ADDRS = {"A": 0x40, "B": 0x5B}
+BUTTON_COUNT = 9
+MOUSE_BUTTON_BITS = {
+    0x01: "Left click",
+    0x02: "Right click",
+    0x04: "Middle click",
+    0x08: "Back",
+    0x10: "Forward",
+}
+
 DPI_OPTIONS = {
     1: 500,
     2: 800,
@@ -54,6 +67,7 @@ LED_MODES = {
 }
 SPEEDS = tuple(range(1, 9))
 MIN_REPORT = LED_ADDR + 2
+DEFAULTS_FILE = Path(__file__).with_name("defaults.hex")
 
 PERMISSION_HINT = (
     "Permission denied to the mouse. Reapply the udev ACLs (both nodes):\n"
@@ -243,6 +257,38 @@ def read_config() -> Config:
         return decode(bytes.fromhex(hex_line.strip()))
     except (ValueError, IndexError) as exc:
         raise DeviceError("Could not parse the configuration report.") from exc
+
+
+def decode_buttons(raw: bytes) -> dict[str, tuple[str, ...]]:
+    """Decode the read-only Mode A / Mode B button maps from a report."""
+    if len(raw) < BUTTON_MAP_ADDRS["B"] + BUTTON_COUNT * 3:
+        raise DeviceError("Configuration report is too short for the button maps.")
+    maps: dict[str, tuple[str, ...]] = {}
+    for name, base in BUTTON_MAP_ADDRS.items():
+        entries: list[str] = []
+        for index in range(BUTTON_COUNT):
+            offset = base + index * 3
+            action, value, extra = raw[offset : offset + 3]
+            if action == 0x01 and extra == 0x00 and value in MOUSE_BUTTON_BITS:
+                entries.append(MOUSE_BUTTON_BITS[value])
+            else:
+                entries.append(f"Action {action:02X} ({value:02X} {extra:02X})")
+        maps[name] = tuple(entries)
+    return maps
+
+
+def default_config() -> Config:
+    """The configuration captured from this mouse when the tool was first run."""
+    return decode(bytes.fromhex(DEFAULTS_FILE.read_text().strip()))
+
+
+def restore_defaults() -> Config:
+    """Restore the captured baseline and verify the read-back."""
+    raw = bytes.fromhex(DEFAULTS_FILE.read_text().strip())
+    verified = _upload(raw)
+    if verified != decode(raw):
+        raise DeviceError("The mouse did not report back the original settings.")
+    return verified
 
 
 def _upload(raw: bytes) -> Config:

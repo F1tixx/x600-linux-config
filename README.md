@@ -41,6 +41,8 @@ The window has three tabs:
 - **Overview** — an original vector illustration of the mouse with live RGB accents, and a summary of the current settings.
 - **DPI stages** — six editable DPI values with bar previews, plus the active-stage selector.
 - **Lighting** — mode and speed controls with an animated preview.
+- **Buttons** — read-only view of the Mode A / Mode B button actions stored on the mouse. Editing is not enabled yet because the action codes are only partly documented; a wrong byte could leave a button unusable.
+- **Restore original settings** (Overview) — asks for confirmation, then restores and verifies the configuration captured from this mouse during setup.
 
 Connection status is polled every two seconds; a refresh happens automatically after a reconnect, but settings are never applied automatically.
 

@@ -14,6 +14,12 @@ and cross-checked against `m8mouse` output. The original dump is saved in
 | `0x30`, `0x31` | Active DPI stage and complement | Value = stage − 1 (`0x00`–`0x05`); `0x31` is its bitwise NOT. |
 | `0x32`, `0x33` | LED mode/speed and complement | Low nibble = mode `1`–`7`; high nibble = `(8 − speed) << 5`; `0x33` is the bitwise NOT of `0x32`. |
 
+Two 9-entry button maps follow the DPI block: Mode A at `0x40` and Mode B at
+`0x5B`, three bytes per entry. The first entry type `0x01` with a mouse-button
+bit (`0x01` left, `0x02` right, `0x04` middle, `0x08` back, `0x10` forward)
+decodes cleanly; the remaining action types are shown as raw bytes in the GUI
+rather than guessed at. They are read-only for now.
+
 Everything else in the report is copied through unchanged. spmctrl documents
 `0x2F` as an LED "half mode" toggle, but the device's value there did not match
 either documented constant, so it is deliberately left untouched.

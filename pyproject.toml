@@ -15,3 +15,6 @@ x600-config = "x600ctl.gui:main"
 
 [tool.setuptools]
 packages = ["x600ctl"]
+
+[tool.setuptools.package-data]
+x600ctl = ["defaults.hex"]

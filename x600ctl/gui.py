@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QRadioButton,
     QSlider,
@@ -109,6 +110,14 @@ class MouseView(AnimatedWidget):
         glow.setColorAt(1, QColor("#0f1115"))
         painter.fillRect(-150, -190, 300, 380, QBrush(glow))
 
+        # Soft shadow under the mouse.
+        shadow = QLinearGradient(0, 330, 0, 372)
+        shadow.setColorAt(0, QColor(0, 0, 0, 150))
+        shadow.setColorAt(1, QColor(0, 0, 0, 0))
+        painter.setBrush(shadow)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(38, 332, 224, 40)
+
         # Ambient RGB halo.
         colors = self._colors(6)
         for index, color in enumerate(colors):
@@ -141,6 +150,24 @@ class MouseView(AnimatedWidget):
         painter.setBrush(shell)
         painter.setPen(QPen(QColor("#565f6b"), 2))
         painter.drawPath(body)
+
+        # Bottom RGB underglow.
+        underglow = QLinearGradient(70, 310, 230, 310)
+        for index, color in enumerate(colors):
+            shade = QColor(color)
+            shade.setAlpha(90)
+            underglow.setColorAt(index / (len(colors) - 1), shade)
+        painter.setBrush(underglow)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(70, 306, 160, 22, 11, 11)
+
+        # Top shell highlight.
+        painter.setPen(QPen(QColor(255, 255, 255, 30), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        highlight = QPainterPath()
+        highlight.moveTo(96, 70)
+        highlight.cubicTo(120, 58, 180, 58, 204, 70)
+        painter.drawPath(highlight)
 
         # Centre split and grip texture.
         painter.setPen(QPen(QColor("#30363d"), 2))
@@ -310,6 +337,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_overview(), "Overview")
         self.tabs.addTab(self._build_dpi(), "DPI stages")
         self.tabs.addTab(self._build_lighting(), "Lighting")
+        self.tabs.addTab(self._build_buttons(), "Buttons")
         root.addWidget(self.tabs, 1)
 
         self.feedback = QLabel("Reading configuration…")
@@ -353,6 +381,14 @@ class MainWindow(QMainWindow):
         self.refresh_button = QPushButton("Refresh from mouse")
         self.refresh_button.clicked.connect(self.refresh)
         side.addWidget(self.refresh_button)
+
+        self.defaults_button = QPushButton("Restore original settings")
+        self.defaults_button.setObjectName("secondary")
+        self.defaults_button.setToolTip(
+            "Restore the configuration captured from this mouse when the tool was first set up."
+        )
+        self.defaults_button.clicked.connect(self.restore_defaults)
+        side.addWidget(self.defaults_button)
         side.addStretch(1)
         layout.addLayout(side, 1)
         return page
@@ -428,6 +464,38 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         return page
 
+    def _build_buttons(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(10)
+        layout = QHBoxLayout()
+        layout.setSpacing(14)
+        self.button_labels: dict[str, list[QLabel]] = {}
+        for name, title in (("A", "Mode A"), ("B", "Mode B")):
+            group = QGroupBox(title)
+            form = QFormLayout(group)
+            form.setSpacing(7)
+            labels: list[QLabel] = []
+            for index in range(backend.BUTTON_COUNT):
+                label = QLabel("—")
+                label.setObjectName("value-small")
+                labels.append(label)
+                form.addRow(f"Button {index + 1}", label)
+            self.button_labels[name] = labels
+            layout.addWidget(group, 1)
+
+        note = QLabel(
+            "These are the button actions stored on the mouse. Editing them is not "
+            "supported yet: the action codes are only partly documented, and a wrong "
+            "byte could leave a button unusable."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        root.addLayout(layout, 1)
+        root.addWidget(note)
+        return page
+
     def _restore_settings(self) -> None:
         geometry = self.settings.value("geometry")
         if isinstance(geometry, bytes):
@@ -451,7 +519,12 @@ class MainWindow(QMainWindow):
 
     def _update_controls(self) -> None:
         enabled = self.config is not None and self.connected is not False and not self._busy
-        for button in (self.refresh_button, self.apply_dpi_button, self.apply_rgb_button):
+        for button in (
+            self.refresh_button,
+            self.defaults_button,
+            self.apply_dpi_button,
+            self.apply_rgb_button,
+        ):
             button.setEnabled(not self._busy and self.connected is not False)
         self.apply_dpi_button.setEnabled(enabled)
         self.apply_rgb_button.setEnabled(enabled)
@@ -525,6 +598,11 @@ class MainWindow(QMainWindow):
         if button:
             button.setChecked(True)
 
+        maps = backend.decode_buttons(config.raw)
+        for name, labels in self.button_labels.items():
+            for label, action in zip(labels, maps[name]):
+                label.setText(action)
+
         self.led_combo.setCurrentIndex(config.led - 1)
         self.speed_slider.setValue(config.speed)
         self._preview_lighting()
@@ -539,6 +617,24 @@ class MainWindow(QMainWindow):
         if self.config:
             self.mouse_view.mode = mode
             self.mouse_view.speed = speed
+
+    def restore_defaults(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Restore original settings",
+            "This overwrites the current DPI stages, active stage and lighting "
+            "with the configuration captured when this tool was first set up. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.feedback.setText("Restoring original settings…")
+        self._start_task(backend.restore_defaults, self._show_restored)
+
+    def _show_restored(self, config: Config) -> None:
+        self._show_config(config)
+        self.feedback.setText("Original settings restored and verified.")
 
     def apply_dpi(self) -> None:
         stages = tuple(combo.currentData() for combo in self.stage_combos)
@@ -572,6 +668,7 @@ def main() -> int:
         #title { font-size: 22px; font-weight: 700; }
         #subtitle, #muted { color: #8b949e; }
         #value { font-size: 18px; font-weight: 700; color: #58a6ff; }
+        #value-small { color: #c9d1d9; }
         #feedback { color: #c9d1d9; }
         QTabWidget::pane { border: 1px solid #30363d; border-radius: 8px; }
         QTabBar::tab {
@@ -593,6 +690,8 @@ def main() -> int:
         }
         QPushButton:hover { background: #2ea043; }
         QPushButton:disabled { background: #21262d; color: #6e7681; }
+        QPushButton#secondary { background: #30363d; color: #c9d1d9; }
+        QPushButton#secondary:hover { background: #3d444d; }
         QComboBox, QSlider {
             background: #161b22; border: 1px solid #30363d;
             border-radius: 5px; padding: 4px 6px;
