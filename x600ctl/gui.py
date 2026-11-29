@@ -4,22 +4,237 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QSettings, QThread, QTimer, Signal
+from PySide6.QtCore import QSettings, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QComboBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QPushButton,
+    QRadioButton,
+    QSlider,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from . import backend
 from .backend import BackendError, Config
+
+ACCENT = "#58a6ff"
+PALETTE = [
+    "#ff4d6d",
+    "#ff9f43",
+    "#ffe14d",
+    "#4ce6a0",
+    "#4dc4ff",
+    "#a56bff",
+]
+
+
+def mode_colors(mode: int, count: int = 6) -> list[str]:
+    """Pick a colour sequence that roughly matches the LED mode."""
+    if mode == 7:  # Off
+        return ["#242a31"] * count
+    if mode == 1:  # DPI
+        return PALETTE[:count]
+    if mode == 6:  # Four Seasons
+        return ["#4dc4ff", "#4ce6a0", "#ffe14d", "#ff7a59", "#a56bff", "#ff4d6d"][:count]
+    if mode == 5:  # Waltz
+        return ["#ff4d6d", "#a56bff", "#4dc4ff", "#4ce6a0", "#ffe14d", "#ff9f43"][:count]
+    return [PALETTE[i % len(PALETTE)] for i in range(count)]
+
+
+class AnimatedWidget(QWidget):
+    """Base class for the small live previews."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._phase = 0.0
+        self.speed = 4
+        self.mode = 6
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(60)
+
+    def _tick(self) -> None:
+        self._phase = (self._phase + 0.01 * self.speed) % 1.0
+        self.update()
+
+    def _colors(self, count: int) -> list[str]:
+        colors = mode_colors(self.mode, count)
+        if self.mode in (2, 3, 4):  # multicolour / rainbow / flow
+            shift = int(self._phase * len(colors)) % len(colors)
+            return colors[shift:] + colors[:shift]
+        return colors
+
+    def set_state(self, mode: int, speed: int) -> None:
+        self.mode = mode
+        self.speed = max(1, speed)
+        self.update()
+
+
+class MouseView(AnimatedWidget):
+    """Original vector illustration of the X600 with live RGB accents."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.active_stage = 6
+        self.setMinimumSize(260, 320)
+
+    def set_state(self, config: Config | None) -> None:  # type: ignore[override]
+        if config is None:
+            self.mode, self.speed, self.active_stage = 6, 4, 6
+        else:
+            self.mode, self.speed, self.active_stage = config.led, config.speed, config.active_dpi
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        scale = min(w / 300, h / 380)
+        painter.translate(w / 2, h / 2)
+        painter.scale(scale, scale)
+        painter.translate(-150, -190)
+
+        glow = QLinearGradient(0, 40, 0, 350)
+        glow.setColorAt(0, QColor(ACCENT).lighter(140))
+        glow.setColorAt(1, QColor("#0f1115"))
+        painter.fillRect(-150, -190, 300, 380, QBrush(glow))
+
+        # Ambient RGB halo.
+        colors = self._colors(6)
+        for index, color in enumerate(colors):
+            halo = QColor(color)
+            halo.setAlpha(28)
+            painter.setBrush(halo)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(35 + index * 9, 70 + index * 34, 200, 230)
+
+        # Braided cable.
+        cable = QPainterPath()
+        cable.moveTo(150, 48)
+        cable.cubicTo(178, 22, 132, -18, 164, -48)
+        cable.cubicTo(190, -74, 150, -110, 174, -145)
+        painter.setPen(QPen(QColor("#7d8590"), 5, Qt.PenStyle.SolidLine))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(cable)
+
+        # Mouse shell.
+        body = QPainterPath()
+        body.moveTo(150, 52)
+        body.cubicTo(72, 52, 42, 118, 42, 208)
+        body.cubicTo(42, 300, 88, 340, 150, 340)
+        body.cubicTo(212, 340, 258, 300, 258, 208)
+        body.cubicTo(258, 118, 228, 52, 150, 52)
+        shell = QLinearGradient(50, 60, 250, 330)
+        shell.setColorAt(0, QColor("#3a4149"))
+        shell.setColorAt(0.45, QColor("#1c2128"))
+        shell.setColorAt(1, QColor("#0d1117"))
+        painter.setBrush(shell)
+        painter.setPen(QPen(QColor("#565f6b"), 2))
+        painter.drawPath(body)
+
+        # Centre split and grip texture.
+        painter.setPen(QPen(QColor("#30363d"), 2))
+        painter.drawLine(150, 66, 150, 328)
+        painter.setPen(QPen(QColor("#2a3038"), 1))
+        for offset in (0, 8, 16):
+            painter.drawLine(58 + offset, 226, 62 + offset, 292)
+            painter.drawLine(242 - offset, 226, 238 - offset, 292)
+
+        # Scroll wheel.
+        wheel = QLinearGradient(140, 80, 160, 130)
+        wheel.setColorAt(0, QColor("#4b5563"))
+        wheel.setColorAt(1, QColor("#161b22"))
+        painter.setBrush(wheel)
+        painter.setPen(QPen(QColor(ACCENT), 2))
+        painter.drawRoundedRect(139, 82, 22, 50, 10, 10)
+
+        # Left / right click seam.
+        painter.setPen(QPen(QColor("#484f58"), 2))
+        painter.drawLine(150, 66, 150, 82)
+        painter.drawLine(150, 132, 150, 150)
+
+        # Side buttons.
+        painter.setBrush(QColor("#21262d"))
+        painter.setPen(QPen(QColor("#484f58"), 1))
+        painter.drawRoundedRect(50, 148, 15, 28, 6, 6)
+        painter.drawRoundedRect(50, 184, 15, 28, 6, 6)
+
+        # Six DPI LEDs along the top, active one brighter.
+        for index, color in enumerate(colors):
+            point = QColor(color)
+            if index + 1 != self.active_stage:
+                point.setAlpha(110)
+            radius = 7 if index + 1 == self.active_stage else 5
+            painter.setBrush(point)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(104 + index * 17, 150, radius * 2, radius * 2)
+
+
+class DpiBar(QWidget):
+    """Small horizontal bar used in the DPI tab."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.value = 500
+        self.active = False
+        self.setFixedHeight(18)
+
+    def set_state(self, value: int, active: bool) -> None:
+        self.value = value
+        self.active = active
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QColor("#21262d"))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(self.rect(), 8, 8)
+        width = int(self.width() * min(self.value / 8000, 1.0))
+        color = ACCENT if self.active else "#3f6f9e"
+        gradient = QLinearGradient(0, 0, width, 0)
+        gradient.setColorAt(0, QColor(color).darker(130))
+        gradient.setColorAt(1, QColor(color))
+        painter.setBrush(gradient)
+        painter.drawRoundedRect(0, 0, width, self.height(), 8, 8)
+
+
+class LedPreview(AnimatedWidget):
+    """Animated lighting swatch."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedHeight(170)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        gradient = QLinearGradient(0, 0, self.width(), 0)
+        colors = self._colors(5)
+        for index, color in enumerate(colors):
+            gradient.setColorAt(index / (len(colors) - 1), QColor(color))
+        painter.setBrush(gradient)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(self.rect(), 16, 16)
+
+        overlay = QLinearGradient(0, 0, 0, self.height())
+        overlay.setColorAt(0, QColor(0, 0, 0, 0))
+        overlay.setColorAt(1, QColor(15, 17, 21, 190))
+        painter.fillRect(self.rect(), QBrush(overlay))
+
+        painter.setPen(QColor("#ffffff"))
+        label = "LED OFF" if self.mode == 7 else f"MODE {self.mode} · SPEED {self.speed}"
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, label)
 
 
 class Task(QThread):
@@ -49,7 +264,7 @@ class MainWindow(QMainWindow):
         self.connected: bool | None = None
 
         self.setWindowTitle("HXSJ X600 Configuration")
-        self.resize(520, 620)
+        self.resize(760, 680)
         self._build_ui()
         self._restore_settings()
 
@@ -72,61 +287,146 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         root = QVBoxLayout(central)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(14)
+        root.setContentsMargins(18, 14, 18, 14)
+        root.setSpacing(10)
         self.setCentralWidget(central)
 
+        header = QHBoxLayout()
         title = QLabel("HXSJ X600 Configuration")
         title.setObjectName("title")
-        subtitle = QLabel("1bcf:08a0 · Sunplus SPCP19X · HID feature protocol")
+        subtitle = QLabel("Native Linux control · 1bcf:08a0 · HID feature protocol")
         subtitle.setObjectName("subtitle")
+        header_box = QVBoxLayout()
+        header_box.addWidget(title)
+        header_box.addWidget(subtitle)
+        header.addLayout(header_box)
+        header.addStretch(1)
         self.status_label = QLabel("Checking mouse…")
         self.status_label.setObjectName("status")
-        root.addWidget(title)
-        root.addWidget(subtitle)
-        root.addWidget(self.status_label)
+        header.addWidget(self.status_label)
+        root.addLayout(header)
 
-        dpi_box = QGroupBox("DPI")
-        dpi_form = QFormLayout(dpi_box)
-        dpi_form.setSpacing(8)
-        self.stage_labels: list[QLabel] = []
-        for stage in range(1, 7):
-            label = QLabel("—")
-            label.setObjectName("readonly")
-            self.stage_labels.append(label)
-            dpi_form.addRow(f"Stage {stage}", label)
-        self.active_combo = QComboBox()
-        self.active_combo.addItems([str(value) for value in range(1, 7)])
-        dpi_form.addRow("Active stage", self.active_combo)
-        self.apply_dpi_button = QPushButton("Apply active DPI stage")
-        self.apply_dpi_button.clicked.connect(self.apply_dpi)
-        dpi_form.addRow(self.apply_dpi_button)
-        root.addWidget(dpi_box)
-
-        rgb_box = QGroupBox("RGB lighting")
-        rgb_form = QFormLayout(rgb_box)
-        rgb_form.setSpacing(8)
-        self.led_combo = QComboBox()
-        for value, name in backend.LED_MODES.items():
-            self.led_combo.addItem(f"{value} — {name}", value)
-        rgb_form.addRow("Mode", self.led_combo)
-        self.speed_combo = QComboBox()
-        self.speed_combo.addItems([str(value) for value in backend.SPEEDS])
-        rgb_form.addRow("Speed", self.speed_combo)
-        self.apply_rgb_button = QPushButton("Apply lighting")
-        self.apply_rgb_button.clicked.connect(self.apply_rgb)
-        rgb_form.addRow(self.apply_rgb_button)
-        root.addWidget(rgb_box)
-
-        self.refresh_button = QPushButton("Refresh from mouse")
-        self.refresh_button.clicked.connect(self.refresh)
-        root.addWidget(self.refresh_button)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_overview(), "Overview")
+        self.tabs.addTab(self._build_dpi(), "DPI stages")
+        self.tabs.addTab(self._build_lighting(), "Lighting")
+        root.addWidget(self.tabs, 1)
 
         self.feedback = QLabel("Reading configuration…")
         self.feedback.setObjectName("feedback")
         self.feedback.setWordWrap(True)
         root.addWidget(self.feedback)
-        root.addStretch(1)
+
+    def _build_overview(self) -> QWidget:
+        page = QWidget()
+        layout = QHBoxLayout(page)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(18)
+
+        self.mouse_view = MouseView()
+        layout.addWidget(self.mouse_view, 1)
+
+        side = QVBoxLayout()
+        side.setSpacing(12)
+        summary = QGroupBox("Current state")
+        grid = QGridLayout(summary)
+        grid.setSpacing(10)
+        self.summary_labels: dict[str, QLabel] = {}
+        for row, key in enumerate(("Active stage", "Sensitivity", "LED mode", "LED speed")):
+            name = QLabel(key)
+            name.setObjectName("muted")
+            value = QLabel("—")
+            value.setObjectName("value")
+            self.summary_labels[key] = value
+            grid.addWidget(name, row, 0)
+            grid.addWidget(value, row, 1)
+        side.addWidget(summary)
+
+        note = QLabel(
+            "Every apply writes only the fields you changed, then reads the mouse "
+            "back to confirm the values. Nothing is written when the app opens."
+        )
+        note.setObjectName("muted")
+        note.setWordWrap(True)
+        side.addWidget(note)
+
+        self.refresh_button = QPushButton("Refresh from mouse")
+        self.refresh_button.clicked.connect(self.refresh)
+        side.addWidget(self.refresh_button)
+        side.addStretch(1)
+        layout.addLayout(side, 1)
+        return page
+
+    def _build_dpi(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(8)
+
+        helper = QLabel(
+            "Choose the DPI value for each stage and the stage the mouse should use. "
+            "All six values are stored on the mouse."
+        )
+        helper.setObjectName("muted")
+        helper.setWordWrap(True)
+        layout.addWidget(helper)
+
+        self.stage_combos: list[QComboBox] = []
+        self.stage_bars: list[DpiBar] = []
+        self.active_group = QButtonGroup(self)
+        for index in range(backend.DPI_STAGE_COUNT):
+            row = QHBoxLayout()
+            radio = QRadioButton(f"Stage {index + 1}")
+            self.active_group.addButton(radio, index)
+            combo = QComboBox()
+            for code, dpi in backend.DPI_OPTIONS.items():
+                combo.addItem(f"{dpi} DPI", code)
+            bar = DpiBar()
+            row.addWidget(radio)
+            row.addWidget(combo)
+            row.addWidget(bar, 1)
+            self.stage_combos.append(combo)
+            self.stage_bars.append(bar)
+            layout.addLayout(row)
+
+        self.apply_dpi_button = QPushButton("Apply DPI stages")
+        self.apply_dpi_button.clicked.connect(self.apply_dpi)
+        layout.addWidget(self.apply_dpi_button)
+        layout.addStretch(1)
+        return page
+
+    def _build_lighting(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(12)
+
+        self.led_preview = LedPreview()
+        layout.addWidget(self.led_preview)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.led_combo = QComboBox()
+        for value, name in backend.LED_MODES.items():
+            self.led_combo.addItem(f"{value} — {name}", value)
+        self.led_combo.currentIndexChanged.connect(self._preview_lighting)
+        form.addRow("Mode", self.led_combo)
+
+        speed_row = QHBoxLayout()
+        self.speed_slider = QSlider(Qt.Orientation.Horizontal)
+        self.speed_slider.setRange(1, 8)
+        self.speed_slider.valueChanged.connect(self._preview_lighting)
+        self.speed_label = QLabel("4")
+        speed_row.addWidget(self.speed_slider)
+        speed_row.addWidget(self.speed_label)
+        form.addRow("Speed", speed_row)
+        layout.addLayout(form)
+
+        self.apply_rgb_button = QPushButton("Apply lighting")
+        self.apply_rgb_button.clicked.connect(self.apply_rgb)
+        layout.addWidget(self.apply_rgb_button)
+        layout.addStretch(1)
+        return page
 
     def _restore_settings(self) -> None:
         geometry = self.settings.value("geometry")
@@ -144,17 +444,15 @@ class MainWindow(QMainWindow):
             "ok": "#3fb950",
             "warn": "#d29922",
             "bad": "#f85149",
-            "busy": "#58a6ff",
+            "busy": ACCENT,
         }
         self.status_label.setText(text)
         self.status_label.setStyleSheet(f"color: {colors[kind]}; font-weight: 600;")
 
     def _update_controls(self) -> None:
         enabled = self.config is not None and self.connected is not False and not self._busy
-        self.refresh_button.setEnabled(not self._busy and self.connected is not False)
-        self.active_combo.setEnabled(enabled)
-        self.led_combo.setEnabled(enabled)
-        self.speed_combo.setEnabled(enabled)
+        for button in (self.refresh_button, self.apply_dpi_button, self.apply_rgb_button):
+            button.setEnabled(not self._busy and self.connected is not False)
         self.apply_dpi_button.setEnabled(enabled)
         self.apply_rgb_button.setEnabled(enabled)
 
@@ -174,8 +472,7 @@ class MainWindow(QMainWindow):
             self._set_status("● Mouse disconnected", "bad")
             self.feedback.setText("Mouse disconnected. Plug it in and wait for detection.")
             self.config = None
-            for label in self.stage_labels:
-                label.setText("—")
+            self.mouse_view.set_state(None)
         self._update_controls()
 
     def _start_task(self, function, on_success) -> None:
@@ -201,8 +498,10 @@ class MainWindow(QMainWindow):
         if "Permission denied" in message:
             self._set_status("⚠ Permission needed", "warn")
         else:
-            self._set_status("● Mouse connected" if self.connected else "● Mouse disconnected",
-                             "ok" if self.connected else "bad")
+            self._set_status(
+                "● Mouse connected" if self.connected else "● Mouse disconnected",
+                "ok" if self.connected else "bad",
+            )
         self._update_controls()
 
     def refresh(self) -> None:
@@ -211,25 +510,48 @@ class MainWindow(QMainWindow):
 
     def _show_config(self, config: Config) -> None:
         self.config = config
-        for label, value in zip(self.stage_labels, config.dpi_values):
-            label.setText(f"{value} DPI" if value else "unknown")
-        self.active_combo.setCurrentIndex(config.active_dpi - 1)
+        self.summary_labels["Active stage"].setText(str(config.active_dpi))
+        self.summary_labels["Sensitivity"].setText(f"{config.dpi_values[config.active_dpi - 1]} DPI")
+        self.summary_labels["LED mode"].setText(backend.LED_MODES[config.led])
+        self.summary_labels["LED speed"].setText(str(config.speed))
+        self.mouse_view.set_state(config)
+
+        for index, (combo, bar, code) in enumerate(
+            zip(self.stage_combos, self.stage_bars, config.stages)
+        ):
+            combo.setCurrentIndex(combo.findData(code))
+            bar.set_state(backend.DPI_OPTIONS[code], index + 1 == config.active_dpi)
+        button = self.active_group.button(config.active_dpi - 1)
+        if button:
+            button.setChecked(True)
+
         self.led_combo.setCurrentIndex(config.led - 1)
-        self.speed_combo.setCurrentIndex(config.speed - 1)
+        self.speed_slider.setValue(config.speed)
+        self._preview_lighting()
         self._set_status("● Mouse connected", "ok")
         self.feedback.setText("Configuration loaded. No changes were applied.")
 
+    def _preview_lighting(self) -> None:
+        mode = self.led_combo.currentData() or 6
+        speed = self.speed_slider.value()
+        self.speed_label.setText(str(speed))
+        self.led_preview.set_state(mode, speed)
+        if self.config:
+            self.mouse_view.mode = mode
+            self.mouse_view.speed = speed
+
     def apply_dpi(self) -> None:
-        value = self.active_combo.currentIndex() + 1
-        self.feedback.setText("Applying DPI stage… this takes a few seconds.")
+        stages = tuple(combo.currentData() for combo in self.stage_combos)
+        active = self.active_group.checkedId() + 1
+        self.feedback.setText("Applying DPI settings… this takes a few seconds.")
         self._start_task(
-            lambda: backend.apply_config(active_dpi=value),
+            lambda: backend.apply_config(stages=stages, active_dpi=active),
             self._show_apply_result,
         )
 
     def apply_rgb(self) -> None:
         led = self.led_combo.currentData()
-        speed = self.speed_combo.currentIndex() + 1
+        speed = self.speed_slider.value()
         self.feedback.setText("Applying lighting… this takes a few seconds.")
         self._start_task(
             lambda: backend.apply_config(led=led, speed=speed),
@@ -238,13 +560,7 @@ class MainWindow(QMainWindow):
 
     def _show_apply_result(self, result: backend.ApplyResult) -> None:
         self._show_config(result.verified)
-        if result.verified.active_dpi != result.before.active_dpi or (
-            result.verified.led != result.before.led
-            or result.verified.speed != result.before.speed
-        ):
-            self.feedback.setText("Settings applied and verified by reading the mouse again.")
-        else:
-            self.feedback.setText("Settings applied. The mouse reports the same values as before.")
+        self.feedback.setText("Settings applied and verified by reading the mouse again.")
 
 
 def main() -> int:
@@ -254,36 +570,34 @@ def main() -> int:
         QMainWindow { background: #0f1115; }
         QWidget { color: #e6edf3; font-size: 13px; }
         #title { font-size: 22px; font-weight: 700; }
-        #subtitle { color: #8b949e; }
-        #readonly { color: #8b949e; }
+        #subtitle, #muted { color: #8b949e; }
+        #value { font-size: 18px; font-weight: 700; color: #58a6ff; }
         #feedback { color: #c9d1d9; }
+        QTabWidget::pane { border: 1px solid #30363d; border-radius: 8px; }
+        QTabBar::tab {
+            background: #161b22; color: #8b949e; padding: 8px 18px;
+            border-top-left-radius: 6px; border-top-right-radius: 6px;
+        }
+        QTabBar::tab:selected { background: #21262d; color: #e6edf3; font-weight: 600; }
         QGroupBox {
-            border: 1px solid #30363d;
-            border-radius: 10px;
-            margin-top: 12px;
-            padding: 12px 12px 8px 12px;
+            border: 1px solid #30363d; border-radius: 10px;
+            margin-top: 12px; padding: 12px 12px 8px 12px;
         }
         QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 10px;
-            color: #58a6ff;
-            font-weight: 600;
+            subcontrol-origin: margin; left: 10px;
+            color: #58a6ff; font-weight: 600;
         }
         QPushButton {
-            background: #238636;
-            color: white;
-            border-radius: 6px;
-            padding: 7px 12px;
-            font-weight: 600;
+            background: #238636; color: white; border-radius: 6px;
+            padding: 8px 14px; font-weight: 600;
         }
         QPushButton:hover { background: #2ea043; }
         QPushButton:disabled { background: #21262d; color: #6e7681; }
-        QComboBox {
-            background: #161b22;
-            border: 1px solid #30363d;
-            border-radius: 5px;
-            padding: 4px 6px;
+        QComboBox, QSlider {
+            background: #161b22; border: 1px solid #30363d;
+            border-radius: 5px; padding: 4px 6px;
         }
+        QRadioButton::indicator { width: 14px; height: 14px; }
         """
     )
     window = MainWindow()

@@ -1,4 +1,3 @@
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,74 +5,120 @@ from unittest.mock import patch
 
 from x600ctl import backend
 
-SAMPLE = """Getting device modes
-DPI Mode       : 6
-DPI Resolution : DPI 1 [3 (1000)], DPI 2 [4 (1200)], DPI 3 [5 (1600)],
-                 DPI 4 [7 (2400)], DPI 5 [9 (4000)], DPI 6 [1 (500)]
-LED Mode       : 5 (Waltz)
-LED Speed      : 8
-"""
+BASELINE = Path(__file__).parent / "fixtures" / "baseline.hex"
+RAW = bytes.fromhex(BASELINE.read_text().strip())
 
 
-class ParseTests(unittest.TestCase):
-    def test_parses_real_output(self):
-        config = backend.parse_config(SAMPLE)
+class DecodeTests(unittest.TestCase):
+    def test_decodes_real_dump(self):
+        config = backend.decode(RAW)
         self.assertEqual(config.active_dpi, 6)
         self.assertEqual(config.stages, (3, 4, 5, 7, 9, 1))
         self.assertEqual(config.dpi_values, (1000, 1200, 1600, 2400, 4000, 500))
-        self.assertEqual(config.led, 5)
-        self.assertEqual(config.speed, 8)
+        self.assertEqual(config.led, 6)
+        self.assertEqual(config.speed, 2)
+        self.assertEqual(config.raw, RAW)
 
-    def test_uses_last_state_block(self):
-        changed = (
-            SAMPLE.replace("DPI Mode       : 6", "DPI Mode       : 3")
-            .replace("LED Mode       : 5 (Waltz)", "LED Mode       : 3 (Rainbow)")
-            .replace("LED Speed      : 8", "LED Speed      : 4")
-        )
-        config = backend.parse_config(SAMPLE + "\nRefreshing device modes\n" + changed)
-        self.assertEqual(config.active_dpi, 3)
-        self.assertEqual(config.led, 3)
-        self.assertEqual(config.speed, 4)
-
-    def test_rejects_incomplete_output(self):
+    def test_rejects_bad_active_checksum(self):
+        broken = bytearray(RAW)
+        broken[backend.ACTIVE_DPI_ADDR + 1] ^= 0x01
         with self.assertRaises(backend.DeviceError):
-            backend.parse_config("m8mouse produced nothing useful")
+            backend.decode(bytes(broken))
+
+    def test_rejects_bad_led_checksum(self):
+        broken = bytearray(RAW)
+        broken[backend.LED_ADDR + 1] ^= 0x01
+        with self.assertRaises(backend.DeviceError):
+            backend.decode(bytes(broken))
+
+    def test_rejects_short_report(self):
+        with self.assertRaises(backend.DeviceError):
+            backend.decode(RAW[:10])
 
 
-class CommandTests(unittest.TestCase):
-    def test_builds_one_based_arguments(self):
-        self.assertEqual(
-            backend.build_args(active_dpi=2, led=4, speed=7),
-            ["-dpi", "2", "-led", "4", "-speed", "7"],
-        )
-        self.assertEqual(backend.build_args(active_dpi=6), ["-dpi", "6"])
+class EncodeTests(unittest.TestCase):
+    def test_stage_writes_only_touch_stage_bytes(self):
+        patched = backend.encode(RAW, stages=(8, 8, 8, 8, 8, 8))
+        changed = [i for i in range(len(RAW)) if RAW[i] != patched[i]]
+        self.assertEqual(changed, list(range(0x06, 0x0C)))
+        self.assertEqual(backend.decode(patched).stages, (8,) * 6)
 
-    def test_rejects_out_of_range_values(self):
-        for kwargs in ({"active_dpi": 7}, {"led": 0}, {"speed": 9}, {}):
+    def test_active_stage_keeps_complement(self):
+        patched = backend.encode(RAW, active_dpi=3)
+        self.assertEqual(patched[0x30], 0x02)
+        self.assertEqual(patched[0x31], 0xFD)
+        self.assertEqual(backend.decode(patched).active_dpi, 3)
+
+    def test_led_and_speed_keep_complement(self):
+        patched = backend.encode(RAW, led=5, speed=8)
+        self.assertEqual(patched[0x32], 0x05 | (8 - 8) << 5)
+        self.assertEqual(patched[0x33], 0xFA)
+        config = backend.decode(patched)
+        self.assertEqual((config.led, config.speed), (5, 8))
+
+    def test_partial_led_write_preserves_other_field(self):
+        patched = backend.encode(RAW, speed=1)
+        config = backend.decode(patched)
+        self.assertEqual(config.led, 6)
+        self.assertEqual(config.speed, 1)
+
+    def test_unknown_bytes_are_preserved(self):
+        patched = backend.encode(RAW, active_dpi=2, stages=(1, 2, 3, 4, 5, 6), led=7, speed=4)
+        known = {0x30, 0x31, *range(0x06, 0x0C), 0x32, 0x33}
+        for index in range(len(RAW)):
+            if index not in known:
+                self.assertEqual(patched[index], RAW[index], f"byte {index:02X} changed")
+
+    def test_rejects_invalid_values(self):
+        for kwargs in (
+            {"active_dpi": 7},
+            {"stages": (1, 2, 3, 4, 5)},
+            {"stages": (1, 2, 3, 4, 5, 13)},
+            {"led": 0},
+            {"speed": 9},
+        ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                backend.build_args(**kwargs)
+                backend.encode(RAW, **kwargs)
+
+
+class ApplyTests(unittest.TestCase):
+    @patch("x600ctl.backend._upload")
+    @patch("x600ctl.backend.read_config")
+    def test_apply_verifies_and_returns(self, read, upload):
+        before = backend.decode(RAW)
+        read.return_value = before
+        upload.return_value = backend.decode(backend.encode(RAW, stages=(8,) * 6))
+        result = backend.apply_config(stages=(8,) * 6)
+        self.assertEqual(result.verified.stages, (8,) * 6)
+        self.assertEqual(result.before.stages, (3, 4, 5, 7, 9, 1))
+
+    @patch("x600ctl.backend._upload")
+    @patch("x600ctl.backend.read_config")
+    def test_apply_rejects_unverified_write(self, read, upload):
+        read.return_value = backend.decode(RAW)
+        upload.return_value = backend.decode(RAW)
+        with self.assertRaises(backend.DeviceError):
+            backend.apply_config(stages=(8,) * 6)
+
+    def test_apply_rejects_empty_request(self):
+        with self.assertRaises(ValueError):
+            backend.apply_config()
 
 
 class ErrorTests(unittest.TestCase):
-    @patch("x600ctl.backend.find_m8mouse", return_value="m8mouse")
     @patch("x600ctl.backend.is_connected", return_value=True)
-    @patch("x600ctl.backend.subprocess.run")
-    def test_permission_error_is_classified(self, run, _connected, _tool):
-        run.return_value = subprocess.CompletedProcess(
-            [], 1, "Error initialising device. May not be connected or no user permission\n", ""
-        )
+    def test_permission_error_is_classified(self, _connected):
         with self.assertRaises(backend.PermissionDenied):
-            backend.read_config()
+            backend._classify_error("x600-io: device not found or no permission", 1)
 
-    @patch("x600ctl.backend.find_m8mouse", return_value="m8mouse")
     @patch("x600ctl.backend.is_connected", return_value=False)
-    @patch("x600ctl.backend.subprocess.run")
-    def test_missing_device_is_classified(self, run, _connected, _tool):
-        run.return_value = subprocess.CompletedProcess(
-            [], 1, "Error initialising device. May not be connected or no user permission\n", ""
-        )
+    def test_missing_device_is_classified(self, _connected):
         with self.assertRaises(backend.DeviceNotFound):
-            backend.read_config()
+            backend._classify_error("x600-io: device not found or no permission", 1)
+
+    def test_other_failure_is_device_error(self):
+        with self.assertRaises(backend.DeviceError):
+            backend._classify_error("x600-io: could not upload configuration", 1)
 
 
 class PresenceTests(unittest.TestCase):

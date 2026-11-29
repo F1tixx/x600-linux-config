@@ -1,6 +1,6 @@
 # HXSJ X600 Linux Configuration
 
-A small native GUI for configuring the **HXSJ X600** gaming mouse (`1bcf:08a0`) on Fedora/Linux. It replaces the Windows-only utility by talking to the mouse through the existing open-source [`spmctrl`](https://github.com/jdev082/spmctrl) tool (`m8mouse`). The GUI itself never runs as root.
+A native GUI for configuring the **HXSJ X600** gaming mouse (`1bcf:08a0`) on Fedora/Linux. It replaces the Windows-only utility and talks to the mouse over its HID feature-report protocol using a bundled helper built from [`spmctrl`](https://github.com/jdev082/spmctrl)'s MIT-licensed code. The GUI itself never runs as root.
 
 > The proprietary Windows `X600 Mouse software.exe` is **not** included in this repository (no redistribution permission). It is not needed.
 
@@ -9,51 +9,46 @@ A small native GUI for configuring the **HXSJ X600** gaming mouse (`1bcf:08a0`) 
 | Setting | Read | Write |
 | --- | :---: | :---: |
 | Active DPI stage (1–6) | ✅ | ✅ |
-| The six stored DPI values (500–8000) | ✅ | ❌ |
+| The six stored DPI values (500–8000) | ✅ | ✅ |
 | RGB mode (DPI, Multicolour, Rainbow, Flow, Waltz, Four Seasons, Off) | ✅ | ✅ |
 | RGB speed (1–8) | ✅ | ✅ |
-| Button mapping / macros | ❌ | ❌ |
+| Button mapping / macros / fire keys | ❌ | ❌ |
 
-Per-stage DPI editing is not offered: `spmctrl` has no setter for it, and this project does not invent HID commands. The six stages are displayed read-only. Every write is followed by a fresh read and a verification message. Nothing is written when the app starts.
+Every write patches only the bytes for the setting you changed, uploads the buffer, then reads the mouse again and refuses to report success unless the requested values came back. Unknown bytes in the configuration are copied through untouched. Nothing is written when the app starts.
+
+The Windows app also advertises button actions, macros, fire/gun modes, LED brightness and a seventh DPI stage. Those are **not** implemented here: their memory layout is not documented and guessing byte offsets could damage the device configuration. See [docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md) for what was verified.
 
 ## Install
 
-Tested on Fedora. You need:
-
-- Python 3 with PySide6 (`python3 -m pip install --user PySide6` if missing)
-- `m8mouse` from [spmctrl](https://github.com/jdev082/spmctrl)
-
-Build `m8mouse` once:
+Tested on Fedora. You need Python 3 with PySide6, plus a C compiler and hidapi headers:
 
 ```bash
-sudo dnf install git cmake gcc make hidapi-devel libusb1-devel
-git clone https://github.com/jdev082/spmctrl.git
-cmake -S spmctrl -B spmctrl/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-cmake --build spmctrl/build
-sudo cmake --install spmctrl/build
-```
-
-Then install this GUI:
-
-```bash
+sudo dnf install python3-pip gcc pkgconf-pkg-config hidapi-devel libusb1-devel
+python3 -m pip install --user PySide6
 git clone https://github.com/F1tixx/x600-linux-config.git
 cd x600-linux-config
 ./install.sh
 ```
 
-`install.sh` asks for `sudo` **once** to install the udev rule and adds a desktop launcher. Unplug and reconnect the mouse afterwards. The GUI itself runs as your normal user:
+`install.sh` builds `tools/x600-io`, asks for `sudo` **once** to install the udev rule, and adds a desktop launcher. Unplug and reconnect the mouse afterwards. Launch it as your normal user:
 
 ```bash
 ./run.sh
 ```
 
-The window shows connection status, the six read-only DPI stages, the active stage selector, RGB mode/speed, and `Refresh from mouse`. Apply buttons become enabled once a configuration has been read successfully. Reads take ~1.5 s and writes ~3.2 s, so the UI shows a working state while the mouse is busy.
+The window has three tabs:
+
+- **Overview** — an original vector illustration of the mouse with live RGB accents, and a summary of the current settings.
+- **DPI stages** — six editable DPI values with bar previews, plus the active-stage selector.
+- **Lighting** — mode and speed controls with an animated preview.
+
+Connection status is polled every two seconds; a refresh happens automatically after a reconnect, but settings are never applied automatically.
 
 ## Troubleshooting
 
-**"Permission denied to the mouse" / "Error initialising device"**
+**"Permission denied to the mouse" / "device not found or no permission"**
 
-The udev rule must match the `hidraw` child device. The corrected rule in this repo uses `ATTRS{}` (parent lookup), not `ATTR{}`:
+The udev rule must match the `hidraw` child device. The corrected rule uses `ATTRS{}` (parent lookup), not `ATTR{}`:
 
 ```udev
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="1bcf", ATTRS{idProduct}=="08a0", TAG+="uaccess"
@@ -62,16 +57,16 @@ SUBSYSTEMS=="usb", ATTRS{idVendor}=="1bcf", ATTRS{idProduct}=="08a0", TAG+="uacc
 Reapply it and reconnect:
 
 ```bash
-sudo install -m 644 90-m8mouse.rules /etc/udev/rules.d/
+sudo install -m 644 90-m8mouse.rules /etc/udev/rules.d/90-m8mouse.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger --action=add
 ```
 
 Use `--action=add` (not a plain `trigger`) so logind applies the `uaccess` ACL to the already-plugged USB and hidraw nodes.
 
-**"Mouse disconnected"** — check `lsusb | grep 1bcf:08a0`. The GUI polls USB every 2 seconds and re-enables the Refresh button when the mouse returns; it never auto-applies anything.
+**"Mouse disconnected"** — check `lsusb | grep 1bcf:08a0`.
 
-**"m8mouse not found"** — complete the spmctrl build steps above. `/usr/local/bin/m8mouse` is also accepted.
+**"x600-io is missing"** — run `./tools/build.sh` from the repository root. The build needs `hidapi-libusb` headers from `hidapi-devel`.
 
 ## Tests
 
@@ -79,8 +74,8 @@ Use `--action=add` (not a plain `trigger`) so logind applies the `uaccess` ACL t
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover parsing real `m8mouse` output, command construction, error classification and device presence detection; no hardware is required.
+The tests cover decoding and encoding a real captured configuration dump, checksum handling, verification, error classification and device detection; no hardware is required.
 
 ## Credits and license
 
-Hardware protocol and `m8mouse` come from [jdev082/spmctrl](https://github.com/jdev082/spmctrl) (MIT), itself a fork of [thekhalifa/m8mouse](https://github.com/thekhalifa/m8mouse). This GUI is MIT licensed; see [LICENSE](LICENSE).
+Hardware protocol and HID code come from [jdev082/spmctrl](https://github.com/jdev082/spmctrl) (MIT), itself a fork of [thekhalifa/m8mouse](https://github.com/thekhalifa/m8mouse). The mouse illustration and previews are original vector drawings in this repository. This GUI is MIT licensed; see [LICENSE](LICENSE).

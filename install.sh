@@ -8,15 +8,13 @@ if ! python3 -c 'import PySide6' >/dev/null 2>&1; then
     python3 -m pip install --user PySide6
 fi
 
-if ! command -v m8mouse >/dev/null 2>&1; then
-    echo "m8mouse is missing. Build and install spmctrl first:" >&2
-    echo "  sudo dnf install git cmake gcc make hidapi-devel libusb1-devel" >&2
-    echo "  git clone https://github.com/jdev082/spmctrl.git" >&2
-    echo "  cmake -S spmctrl -B spmctrl/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5" >&2
-    echo "  cmake --build spmctrl/build" >&2
-    echo "  sudo cmake --install spmctrl/build" >&2
+if ! command -v gcc >/dev/null 2>&1 || ! pkg-config --exists hidapi-libusb; then
+    echo "Build tools for the bundled HID helper are missing. Install them with:" >&2
+    echo "  sudo dnf install gcc make pkgconf-pkg-config hidapi-devel libusb1-devel" >&2
     exit 1
 fi
+echo "Building the bundled HID helper..."
+tools/build.sh
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
