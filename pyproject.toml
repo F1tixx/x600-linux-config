@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "x600-linux-config"
+version = "0.1.0"
+description = "Native Linux configuration GUI for the HXSJ X600 mouse"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.5"]
+
+[project.scripts]
+x600-config = "x600ctl.gui:main"
+
+[tool.setuptools]
+packages = ["x600ctl"]

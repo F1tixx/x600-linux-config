@@ -1,0 +1,3 @@
+# HXSJ X600 / Sunplus 1bcf:08a0 — allow the seated user access via logind uaccess.
+# ATTRS (not ATTR) is required: idVendor lives on the USB parent, not the hidraw child.
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1bcf", ATTRS{idProduct}=="08a0", TAG+="uaccess"
