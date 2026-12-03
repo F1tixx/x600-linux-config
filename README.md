@@ -88,7 +88,7 @@ Use `--action=add` (not a plain `trigger`) and trigger both the USB parent and t
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover decoding and encoding a real captured configuration dump, checksum handling, verification, error classification and device detection; no hardware is required.
+The tests cover decoding and encoding a real captured configuration dump, checksum handling, verification, error classification and device detection; no hardware is required. For a real-device checklist, see [docs/LINUX-TESTING.md](docs/LINUX-TESTING.md).
 
 ## Credits and license
 

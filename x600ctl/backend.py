@@ -78,6 +78,7 @@ LED_MODES = {
 }
 SPEEDS = tuple(range(1, 9))
 MIN_REPORT = 0x77
+REPORT_SIZE = 258
 DEFAULTS_FILE = Path(__file__).with_name("defaults.hex")
 
 PERMISSION_HINT = (
@@ -420,8 +421,10 @@ def read_raw() -> bytes:
 
 def write_raw(raw: bytes) -> bytes:
     """Write a full configuration report and return the verified read-back."""
-    if len(raw) < MIN_REPORT:
-        raise DeviceError(f"Configuration report is too short ({len(raw)} bytes).")
+    if len(raw) != REPORT_SIZE:
+        raise DeviceError(
+            f"Configuration reports are {REPORT_SIZE} bytes; this file has {len(raw)}."
+        )
     repaired = bytearray(raw)
     fix_checksums(repaired)
     decode(repaired)  # reject a file the mouse would not be able to read back

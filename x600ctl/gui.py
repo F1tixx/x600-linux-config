@@ -292,6 +292,7 @@ class MainWindow(QMainWindow):
         self._busy = False
         self.config: Config | None = None
         self.connected: bool | None = None
+        self._load_note = "Configuration loaded. No changes were applied."
 
         self.setWindowTitle("HXSJ X600 Configuration")
         self.resize(760, 680)
@@ -662,7 +663,8 @@ class MainWindow(QMainWindow):
         self.speed_slider.setValue(config.speed)
         self._preview_lighting()
         self._set_status("● Mouse connected", "ok")
-        self.feedback.setText("Configuration loaded. No changes were applied.")
+        self.feedback.setText(self._load_note)
+        self._load_note = "Configuration loaded. No changes were applied."
 
     def _preview_lighting(self) -> None:
         mode = self.led_combo.currentData() or 6
@@ -721,8 +723,12 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Restore", f"Could not read the file: {exc}")
             return
-        if len(raw) < backend.MIN_REPORT:
-            QMessageBox.warning(self, "Restore", "That file is too short to be a config dump.")
+        if len(raw) != backend.REPORT_SIZE:
+            QMessageBox.warning(
+                self,
+                "Restore",
+                f"That file is {len(raw)} bytes; a full dump is {backend.REPORT_SIZE}.",
+            )
             return
         answer = QMessageBox.question(
             self,
@@ -737,6 +743,7 @@ class MainWindow(QMainWindow):
         self._start_task(lambda: backend.write_raw(raw), self._show_raw_written)
 
     def _show_raw_written(self, raw: bytes) -> None:
+        self._load_note = f"Restored {len(raw)} bytes and verified the read-back."
         self.refresh()
 
     def apply_dpi(self) -> None:

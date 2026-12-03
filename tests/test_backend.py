@@ -186,6 +186,12 @@ class ApplyTests(unittest.TestCase):
 
 class RawWriteTests(unittest.TestCase):
     @patch("x600ctl.backend._upload")
+    def test_rejects_a_wrong_length_file_before_writing(self, upload):
+        with self.assertRaises(backend.DeviceError):
+            backend.write_raw(RAW[:-1])
+        upload.assert_not_called()
+
+    @patch("x600ctl.backend._upload")
     def test_rejects_an_undecodable_file_before_writing(self, upload):
         broken = bytearray(RAW)
         broken[backend.DPI_STAGE_ADDR] = 0x0C

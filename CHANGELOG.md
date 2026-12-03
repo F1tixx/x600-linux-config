@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 — 2026-12-03
+
+- Restore now rejects anything that is not a full 258-byte dump before writing.
+- The feedback line after a restore confirms the verified read-back instead of
+  saying no changes were applied.
+- Added a reversible hardware smoke test (`tools/dev/hardware_check.py`) and a
+  Linux testing checklist (`docs/LINUX-TESTING.md`).
+
 ## 0.3.0 — 2026-12-03
 
 - Editable Mode A / Mode B button maps: mouse buttons, key combos,
