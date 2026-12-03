@@ -424,6 +424,7 @@ def write_raw(raw: bytes) -> bytes:
         raise DeviceError(f"Configuration report is too short ({len(raw)} bytes).")
     repaired = bytearray(raw)
     fix_checksums(repaired)
+    decode(repaired)  # reject a file the mouse would not be able to read back
     verified = _upload(bytes(repaired))
     _verify_written(bytes(repaired), verified)
     return verified.raw

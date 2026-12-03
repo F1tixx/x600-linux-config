@@ -184,6 +184,16 @@ class ApplyTests(unittest.TestCase):
             backend.apply_config()
 
 
+class RawWriteTests(unittest.TestCase):
+    @patch("x600ctl.backend._upload")
+    def test_rejects_an_undecodable_file_before_writing(self, upload):
+        broken = bytearray(RAW)
+        broken[backend.DPI_STAGE_ADDR] = 0x0C
+        with self.assertRaises(backend.DeviceError):
+            backend.write_raw(bytes(broken))
+        upload.assert_not_called()
+
+
 class ErrorTests(unittest.TestCase):
     @patch("x600ctl.backend.is_connected", return_value=True)
     def test_permission_error_is_classified(self, _connected):
