@@ -1,5 +1,7 @@
 # HXSJ X600 Linux Configuration
 
+[![tests](https://github.com/F1tixx/x600-linux-config/actions/workflows/tests.yml/badge.svg)](https://github.com/F1tixx/x600-linux-config/actions/workflows/tests.yml)
+
 A native GUI for configuring the **HXSJ X600** gaming mouse (`1bcf:08a0`) on Fedora/Linux. It replaces the Windows-only utility and talks to the mouse over its HID feature-report protocol using a bundled helper built from [`spmctrl`](https://github.com/jdev082/spmctrl)'s MIT-licensed code. The GUI itself never runs as root.
 
 > The proprietary Windows `X600 Mouse software.exe` is **not** included in this repository (no redistribution permission). It is not needed.
