@@ -24,9 +24,10 @@ firmware checksums, uploads the buffer, then reads the mouse again and refuses t
 report success unless the requested values came back. Unknown bytes in the
 configuration are copied through untouched. Nothing is written when the app starts.
 
-The Windows app also has a macro editor, fire-key timing and a seventh DPI entry.
-Those are **not** implemented: macro storage uses a separate transport we have not
-cracked, and the fire-key fields are still undocumented. See
+The Windows app also has a macro editor, fire-key timing and a configurable DPI
+stage count. Those are **not** implemented: macro storage uses a separate
+transport we have not cracked, the fire-key fields are still undocumented, and
+the stage-count byte was not isolated. See
 [docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md) for exactly what was verified.
 
 ## Install

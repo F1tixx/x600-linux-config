@@ -65,6 +65,8 @@ Still undocumented and therefore not written:
 - **Macros.** Macro data uses a separate, much larger transport (40960-byte
   profiles) that has not been cracked. Only the eight onboard macro *slots* can
   be assigned to a button, not edited.
+- **DPI stage count.** The vendor tool can limit how many stages the DPI button
+  cycles through; the byte that stores it was not isolated.
 - **Polling rate, lift-off distance and the other vendor-only extras.**
 
 The proprietary executable was inspected read-only and run under Wine in an
