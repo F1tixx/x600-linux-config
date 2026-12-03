@@ -11,12 +11,21 @@ A native GUI for configuring the **HXSJ X600** gaming mouse (`1bcf:08a0`) on Fed
 | Active DPI stage (1–6) | ✅ | ✅ |
 | The six stored DPI values (500–8000) | ✅ | ✅ |
 | RGB mode (DPI, Multicolour, Rainbow, Flow, Waltz, Four Seasons, Off) | ✅ | ✅ |
+| RGB brightness (All / Half) and on/off | ✅ | ✅ |
 | RGB speed (1–8) | ✅ | ✅ |
-| Button mapping / macros / fire keys | ❌ | ❌ |
+| Button mapping, Mode A and Mode B | ✅ | ✅ |
+| Full configuration backup / restore | ✅ | ✅ |
+| Macros, fire-key timing, gun modes | ❌ | ❌ |
 
-Every write patches only the bytes for the setting you changed, uploads the buffer, then reads the mouse again and refuses to report success unless the requested values came back. Unknown bytes in the configuration are copied through untouched. Nothing is written when the app starts.
+Every write patches only the bytes for the setting you changed, recomputes the two
+firmware checksums, uploads the buffer, then reads the mouse again and refuses to
+report success unless the requested values came back. Unknown bytes in the
+configuration are copied through untouched. Nothing is written when the app starts.
 
-The Windows app also advertises button actions, macros, fire/gun modes, LED brightness and a seventh DPI stage. Those are **not** implemented here: their memory layout is not documented and guessing byte offsets could damage the device configuration. See [docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md) for what was verified.
+The Windows app also has a macro editor, fire-key timing and a seventh DPI entry.
+Those are **not** implemented: macro storage uses a separate transport we have not
+cracked, and the fire-key fields are still undocumented. See
+[docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md) for exactly what was verified.
 
 ## Install
 
@@ -36,12 +45,12 @@ cd x600-linux-config
 ./run.sh
 ```
 
-The window has three tabs:
+The window has four tabs:
 
-- **Overview** — an original vector illustration of the mouse with live RGB accents, and a summary of the current settings.
+- **Overview** — an original vector illustration of the mouse with live RGB accents, a summary of the current settings, and full-config backup/restore.
 - **DPI stages** — six editable DPI values with bar previews, plus the active-stage selector.
-- **Lighting** — mode and speed controls with an animated preview.
-- **Buttons** — read-only view of the Mode A / Mode B button actions stored on the mouse. Editing is not enabled yet because the action codes are only partly documented; a wrong byte could leave a button unusable.
+- **Lighting** — mode, on/off, brightness and speed with an animated preview.
+- **Buttons** — editable Mode A / Mode B button maps. Pick a mouse button, key combo, media/browser key, special action or base macro, or type a raw three-byte code. The left button is locked because the firmware needs it.
 - **Restore original settings** (Overview) — asks for confirmation, then restores and verifies the configuration captured from this mouse during setup.
 
 Connection status is polled every two seconds; a refresh happens automatically after a reconnect, but settings are never applied automatically.

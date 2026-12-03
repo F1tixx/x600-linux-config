@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,9 +15,11 @@ class DecodeTests(unittest.TestCase):
         config = backend.decode(RAW)
         self.assertEqual(config.active_dpi, 6)
         self.assertEqual(config.stages, (3, 4, 5, 7, 9, 1))
-        self.assertEqual(config.dpi_values, (1000, 1200, 1600, 2400, 4000, 500))
+        self.assertEqual(config.dpi_values, (1200, 1600, 2000, 3200, 4800, 800))
         self.assertEqual(config.led, 6)
         self.assertEqual(config.speed, 2)
+        self.assertTrue(config.led_enabled)
+        self.assertEqual(config.brightness, "all")
         self.assertEqual(config.raw, RAW)
 
     def test_rejects_bad_active_checksum(self):
@@ -40,8 +43,21 @@ class EncodeTests(unittest.TestCase):
     def test_stage_writes_only_touch_stage_bytes(self):
         patched = backend.encode(RAW, stages=(8, 8, 8, 8, 8, 8))
         changed = [i for i in range(len(RAW)) if RAW[i] != patched[i]]
-        self.assertEqual(changed, list(range(0x06, 0x0C)))
+        self.assertEqual(changed, [*range(0x06, 0x0C), 0x2F])
         self.assertEqual(backend.decode(patched).stages, (8,) * 6)
+
+    def test_checksums_are_recomputed(self):
+        patched = backend.encode(RAW, stages=(11, 11, 11, 11, 11, 11))
+        self.assertEqual(patched[0x2F], (sum(patched[0x00:0x2F]) & 0xFF) ^ 0x5A)
+        self.assertEqual(patched[0x76], (sum(patched[0x40:0x76]) & 0xFF) ^ 0x5A)
+
+    def test_led_status_and_brightness(self):
+        patched = backend.encode(RAW, led_enabled=False, brightness="half")
+        config = backend.decode(patched)
+        self.assertFalse(config.led_enabled)
+        self.assertEqual(config.brightness, "half")
+        self.assertEqual(patched[0x32] & backend.LED_STATUS_BIT, backend.LED_STATUS_BIT)
+        self.assertEqual(patched[0x03] & backend.BRIGHTNESS_BIT, 0)
 
     def test_active_stage_keeps_complement(self):
         patched = backend.encode(RAW, active_dpi=3)
@@ -64,7 +80,7 @@ class EncodeTests(unittest.TestCase):
 
     def test_unknown_bytes_are_preserved(self):
         patched = backend.encode(RAW, active_dpi=2, stages=(1, 2, 3, 4, 5, 6), led=7, speed=4)
-        known = {0x30, 0x31, *range(0x06, 0x0C), 0x32, 0x33}
+        known = {0x2F, 0x30, 0x31, *range(0x06, 0x0C), 0x32, 0x33}
         for index in range(len(RAW)):
             if index not in known:
                 self.assertEqual(patched[index], RAW[index], f"byte {index:02X} changed")
@@ -88,8 +104,17 @@ class ButtonMapTests(unittest.TestCase):
             "Left click", "Middle click", "Right click", "Back", "Forward"
         ))
         self.assertEqual(maps["B"][:2], ("Left click", "Middle click"))
-        self.assertTrue(maps["B"][2].startswith("Action 03"))
+        self.assertEqual(maps["B"][2], "Calculator")
+        self.assertEqual(maps["B"][5:], ("DPI Loop", "DPI +", "DPI -", "AIM"))
         self.assertEqual(len(maps["A"]), len(maps["B"]))
+
+    def test_encodes_a_map_and_fixes_the_checksum(self):
+        patched = backend.encode(
+            RAW, button_maps={"A": [bytes((0x02, 0x01, 0x06))] * backend.BUTTON_COUNT}
+        )
+        self.assertEqual(patched[0x40:0x5B], bytes((0x02, 0x01, 0x06)) * backend.BUTTON_COUNT)
+        self.assertEqual(patched[0x76], (sum(patched[0x40:0x76]) & 0xFF) ^ 0x5A)
+        self.assertTrue(all(name == "Ctrl+C" for name in backend.decode_buttons(patched)["A"]))
 
     def test_rejects_short_report(self):
         with self.assertRaises(backend.DeviceError):
@@ -131,6 +156,29 @@ class ApplyTests(unittest.TestCase):
         with self.assertRaises(backend.DeviceError):
             backend.apply_config(stages=(8,) * 6)
 
+    @patch("x600ctl.backend._upload")
+    @patch("x600ctl.backend.read_config")
+    def test_apply_verifies_button_map_bytes(self, read, upload):
+        read.return_value = backend.decode(RAW)
+        code = bytes((0x02, 0x01, 0x06))
+        upload.return_value = backend.decode(
+            backend.encode(RAW, button_maps={"A": [code] * backend.BUTTON_COUNT})
+        )
+        result = backend.apply_config(button_maps={"A": [code] * backend.BUTTON_COUNT})
+        self.assertEqual(
+            backend.decode_buttons(result.verified.raw)["A"], ("Ctrl+C",) * backend.BUTTON_COUNT
+        )
+
+    @patch("x600ctl.backend._upload")
+    @patch("x600ctl.backend.read_config")
+    def test_apply_rejects_unverified_button_map(self, read, upload):
+        read.return_value = backend.decode(RAW)
+        upload.return_value = backend.decode(RAW)
+        with self.assertRaises(backend.DeviceError):
+            backend.apply_config(
+                button_maps={"A": [bytes((0x02, 0x01, 0x06))] * backend.BUTTON_COUNT}
+            )
+
     def test_apply_rejects_empty_request(self):
         with self.assertRaises(ValueError):
             backend.apply_config()
@@ -153,6 +201,7 @@ class ErrorTests(unittest.TestCase):
 
 
 class PresenceTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "sysfs device names are not valid Windows paths")
     def test_detects_mouse_by_sysfs_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

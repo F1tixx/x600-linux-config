@@ -18,6 +18,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import actions
+
 VID = "1bcf"
 PID = "08a0"
 HID_SYSFS = Path("/sys/bus/hid/devices")
@@ -28,34 +30,43 @@ DPI_STAGE_ADDR = 0x06
 DPI_STAGE_COUNT = 6
 ACTIVE_DPI_ADDR = 0x30
 LED_ADDR = 0x32
+BRIGHTNESS_ADDR = 0x03
+LED_STATUS_BIT = 0x08
+BRIGHTNESS_BIT = 0x08
 
-# The two onboard button maps are 9 three-byte entries each. Only the
-# mouse-button action type is decoded by name; other actions are shown as raw
-# bytes rather than guessed at.
+# The two onboard button maps are 9 three-byte entries each, stored in the
+# order the firmware uses (which differs from the order the Windows tool shows).
 BUTTON_MAP_ADDRS = {"A": 0x40, "B": 0x5B}
 BUTTON_COUNT = 9
-MOUSE_BUTTON_BITS = {
-    0x01: "Left click",
-    0x02: "Right click",
-    0x04: "Middle click",
-    0x08: "Back",
-    0x10: "Forward",
+BUTTON_LABELS = (
+    "Left click",
+    "Middle click",
+    "Right click",
+    "Back",
+    "Forward",
+    "DPI Loop",
+    "Extra 1",
+    "Extra 2",
+    "LED Mode",
+)
+
+# 0-based indexes, as stored in the configuration report. The Windows tool
+# displays 1200 DPI for the byte value 3, which pins this table down.
+DPI_OPTIONS = {
+    0: 500,
+    1: 800,
+    2: 1000,
+    3: 1200,
+    4: 1600,
+    5: 2000,
+    6: 2400,
+    7: 3200,
+    8: 4000,
+    9: 4800,
+    10: 6400,
+    11: 8000,
 }
 
-DPI_OPTIONS = {
-    1: 500,
-    2: 800,
-    3: 1000,
-    4: 1200,
-    5: 1600,
-    6: 2000,
-    7: 2400,
-    8: 3200,
-    9: 4000,
-    10: 4800,
-    11: 6400,
-    12: 8000,
-}
 LED_MODES = {
     1: "DPI",
     2: "Multicolour",
@@ -66,7 +77,7 @@ LED_MODES = {
     7: "Off",
 }
 SPEEDS = tuple(range(1, 9))
-MIN_REPORT = LED_ADDR + 2
+MIN_REPORT = 0x77
 DEFAULTS_FILE = Path(__file__).with_name("defaults.hex")
 
 PERMISSION_HINT = (
@@ -102,6 +113,8 @@ class Config:
     stages: tuple[int, ...]
     led: int
     speed: int
+    led_enabled: bool = True
+    brightness: str = "all"
     raw: bytes = field(default=b"", compare=False, repr=False)
 
     @property
@@ -165,7 +178,8 @@ def decode(raw: bytes) -> Config:
     led_byte = raw[LED_ADDR]
     if raw[LED_ADDR + 1] != (~led_byte & 0xFF):
         raise DeviceError("LED settings failed their checksum check.")
-    led = led_byte & 0x0F  # LED mode codes are already 1-based in the report.
+    led = led_byte & 0x07
+    led_enabled = not (led_byte & LED_STATUS_BIT)
     speed_byte = led_byte & 0xF0
     if speed_byte not in range(0x00, 0xF1, 0x20):
         raise DeviceError("LED speed reported an unsupported value.")
@@ -173,7 +187,23 @@ def decode(raw: bytes) -> Config:
     if led not in LED_MODES or speed not in SPEEDS:
         raise DeviceError("LED mode or speed is outside the supported range.")
 
-    return Config(active_dpi=active, stages=stages, led=led, speed=speed, raw=bytes(raw))
+    brightness = "all" if raw[BRIGHTNESS_ADDR] & BRIGHTNESS_BIT else "half"
+
+    return Config(
+        active_dpi=active,
+        stages=stages,
+        led=led,
+        speed=speed,
+        led_enabled=led_enabled,
+        brightness=brightness,
+        raw=bytes(raw),
+    )
+
+
+def fix_checksums(buffer: bytearray) -> None:
+    """Recompute the two checksums the firmware validates after every write."""
+    buffer[0x2F] = (sum(buffer[0x00:0x2F]) & 0xFF) ^ 0x5A
+    buffer[0x76] = (sum(buffer[0x40:0x76]) & 0xFF) ^ 0x5A
 
 
 def encode(
@@ -183,6 +213,9 @@ def encode(
     stages: tuple[int, ...] | list[int] | None = None,
     led: int | None = None,
     speed: int | None = None,
+    led_enabled: bool | None = None,
+    brightness: str | None = None,
+    button_maps: dict[str, list[bytes]] | None = None,
 ) -> bytes:
     """Patch only the requested fields, preserving every other byte."""
     if len(base) < MIN_REPORT:
@@ -208,15 +241,38 @@ def encode(
         raise ValueError("led must be a supported LED mode")
     if speed is not None and (not isinstance(speed, int) or speed not in SPEEDS):
         raise ValueError("speed must be between 1 and 8")
-    if led is not None or speed is not None:
+    if led is not None or speed is not None or led_enabled is not None:
         byte = result[LED_ADDR]
         if led is not None:
-            byte = (byte & 0xF0) | led
+            byte = (byte & 0xF8) | led
         if speed is not None:
             byte = (byte & 0x0F) | ((8 - speed) << 5)
+        if led_enabled is not None:
+            byte = (byte & ~LED_STATUS_BIT) | (0 if led_enabled else LED_STATUS_BIT)
         result[LED_ADDR] = byte
         result[LED_ADDR + 1] = ~byte & 0xFF
 
+    if brightness is not None:
+        if brightness not in ("all", "half"):
+            raise ValueError("brightness must be 'all' or 'half'")
+        if brightness == "all":
+            result[BRIGHTNESS_ADDR] |= BRIGHTNESS_BIT
+        else:
+            result[BRIGHTNESS_ADDR] &= ~BRIGHTNESS_BIT & 0xFF
+
+    if button_maps:
+        for name, entries in button_maps.items():
+            if name not in BUTTON_MAP_ADDRS:
+                raise ValueError(f"Unknown button map {name!r}")
+            if len(entries) != BUTTON_COUNT:
+                raise ValueError(f"Button map {name} must have {BUTTON_COUNT} entries")
+            base_addr = BUTTON_MAP_ADDRS[name]
+            for index, code in enumerate(entries):
+                if len(code) != 3:
+                    raise ValueError("Each button action must be three bytes")
+                result[base_addr + index * 3: base_addr + index * 3 + 3] = bytes(code)
+
+    fix_checksums(result)
     return bytes(result)
 
 
@@ -260,7 +316,7 @@ def read_config() -> Config:
 
 
 def decode_buttons(raw: bytes) -> dict[str, tuple[str, ...]]:
-    """Decode the read-only Mode A / Mode B button maps from a report."""
+    """Decode the Mode A / Mode B button maps from a report."""
     if len(raw) < BUTTON_MAP_ADDRS["B"] + BUTTON_COUNT * 3:
         raise DeviceError("Configuration report is too short for the button maps.")
     maps: dict[str, tuple[str, ...]] = {}
@@ -268,13 +324,20 @@ def decode_buttons(raw: bytes) -> dict[str, tuple[str, ...]]:
         entries: list[str] = []
         for index in range(BUTTON_COUNT):
             offset = base + index * 3
-            action, value, extra = raw[offset : offset + 3]
-            if action == 0x01 and extra == 0x00 and value in MOUSE_BUTTON_BITS:
-                entries.append(MOUSE_BUTTON_BITS[value])
-            else:
-                entries.append(f"Action {action:02X} ({value:02X} {extra:02X})")
+            entries.append(actions.decode_action(*raw[offset: offset + 3]))
         maps[name] = tuple(entries)
     return maps
+
+
+def encode_button(code: str) -> bytes:
+    """Parse ``AA BB CC`` into a three-byte action code."""
+    parts = code.replace(",", " ").split()
+    if len(parts) != 3:
+        raise ValueError("An action code needs exactly three hex bytes")
+    try:
+        return bytes(int(part, 16) for part in parts)
+    except ValueError as exc:
+        raise ValueError("Action codes must be hex bytes") from exc
 
 
 def default_config() -> Config:
@@ -286,9 +349,17 @@ def restore_defaults() -> Config:
     """Restore the captured baseline and verify the read-back."""
     raw = bytes.fromhex(DEFAULTS_FILE.read_text().strip())
     verified = _upload(raw)
-    if verified != decode(raw):
-        raise DeviceError("The mouse did not report back the original settings.")
+    _verify_written(raw, verified)
     return verified
+
+
+def _verify_written(patched: bytes, verified: Config) -> None:
+    """Reject a write unless every byte came back exactly as sent."""
+    if verified.raw != patched:
+        raise DeviceError(
+            "The mouse did not report back the requested values. "
+            "Refresh to see the current state."
+        )
 
 
 def _upload(raw: bytes) -> Config:
@@ -312,20 +383,47 @@ def apply_config(
     stages: tuple[int, ...] | list[int] | None = None,
     led: int | None = None,
     speed: int | None = None,
+    led_enabled: bool | None = None,
+    brightness: str | None = None,
+    button_maps: dict[str, list[bytes]] | None = None,
 ) -> ApplyResult:
     """Apply supported settings, then re-read the mouse to verify them."""
-    if active_dpi is None and stages is None and led is None and speed is None:
+    if all(value is None for value in (active_dpi, stages, led, speed, led_enabled, brightness, button_maps)):
         raise ValueError("Nothing to apply")
 
     before = read_config()
     patched = encode(
-        before.raw, active_dpi=active_dpi, stages=stages, led=led, speed=speed
+        before.raw,
+        active_dpi=active_dpi,
+        stages=stages,
+        led=led,
+        speed=speed,
+        led_enabled=led_enabled,
+        brightness=brightness,
+        button_maps=button_maps,
     )
     applied = decode(patched)
     verified = _upload(patched)
-    if verified != applied:
-        raise DeviceError(
-            "The mouse did not report back the requested values. "
-            "Refresh to see the current state."
-        )
+    _verify_written(patched, verified)
     return ApplyResult(before=before, applied=applied, verified=verified)
+
+
+def read_raw() -> bytes:
+    """Read the full configuration report without decoding it."""
+    output = _run(["dump"])
+    try:
+        hex_line = [line for line in output.splitlines() if line.strip()][-1]
+        return bytes.fromhex(hex_line.strip())
+    except (ValueError, IndexError) as exc:
+        raise DeviceError("Could not parse the configuration report.") from exc
+
+
+def write_raw(raw: bytes) -> bytes:
+    """Write a full configuration report and return the verified read-back."""
+    if len(raw) < MIN_REPORT:
+        raise DeviceError(f"Configuration report is too short ({len(raw)} bytes).")
+    repaired = bytearray(raw)
+    fix_checksums(repaired)
+    verified = _upload(bytes(repaired))
+    _verify_written(bytes(repaired), verified)
+    return verified.raw

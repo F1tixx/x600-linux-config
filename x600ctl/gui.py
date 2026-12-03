@@ -9,11 +9,14 @@ from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPat
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -389,6 +392,18 @@ class MainWindow(QMainWindow):
         )
         self.defaults_button.clicked.connect(self.restore_defaults)
         side.addWidget(self.defaults_button)
+
+        backup_row = QHBoxLayout()
+        self.backup_button = QPushButton("Back up to file…")
+        self.backup_button.setObjectName("secondary")
+        self.backup_button.clicked.connect(self.backup_file)
+        self.restore_button = QPushButton("Restore from file…")
+        self.restore_button.setObjectName("secondary")
+        self.restore_button.clicked.connect(self.restore_file)
+        backup_row.addWidget(self.backup_button)
+        backup_row.addWidget(self.restore_button)
+        side.addLayout(backup_row)
+
         side.addStretch(1)
         layout.addLayout(side, 1)
         return page
@@ -448,6 +463,14 @@ class MainWindow(QMainWindow):
         self.led_combo.currentIndexChanged.connect(self._preview_lighting)
         form.addRow("Mode", self.led_combo)
 
+        self.led_enabled_check = QCheckBox("Lighting enabled")
+        form.addRow("Status", self.led_enabled_check)
+
+        self.brightness_combo = QComboBox()
+        self.brightness_combo.addItem("All", "all")
+        self.brightness_combo.addItem("Half", "half")
+        form.addRow("Brightness", self.brightness_combo)
+
         speed_row = QHBoxLayout()
         self.speed_slider = QSlider(Qt.Orientation.Horizontal)
         self.speed_slider.setRange(1, 8)
@@ -469,32 +492,57 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(page)
         root.setContentsMargins(14, 14, 14, 14)
         root.setSpacing(10)
-        layout = QHBoxLayout()
-        layout.setSpacing(14)
-        self.button_labels: dict[str, list[QLabel]] = {}
+
+        self.button_combos: dict[str, list[QComboBox]] = {}
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
         for name, title in (("A", "Mode A"), ("B", "Mode B")):
             group = QGroupBox(title)
             form = QFormLayout(group)
-            form.setSpacing(7)
-            labels: list[QLabel] = []
+            form.setSpacing(6)
+            combos: list[QComboBox] = []
             for index in range(backend.BUTTON_COUNT):
-                label = QLabel("—")
-                label.setObjectName("value-small")
-                labels.append(label)
-                form.addRow(f"Button {index + 1}", label)
-            self.button_labels[name] = labels
-            layout.addWidget(group, 1)
+                combo = QComboBox()
+                self._fill_action_combo(combo, None)
+                combo.activated.connect(lambda _i, c=combo: self._maybe_custom(c))
+                if index == 0:
+                    combo.setEnabled(False)
+                    combo.setToolTip("The left button must stay usable.")
+                combos.append(combo)
+                form.addRow(backend.BUTTON_LABELS[index], combo)
+            self.button_combos[name] = combos
+            columns.addWidget(group, 1)
+        root.addLayout(columns, 1)
 
         note = QLabel(
-            "These are the button actions stored on the mouse. Editing them is not "
-            "supported yet: the action codes are only partly documented, and a wrong "
-            "byte could leave a button unusable."
+            "Actions are stored on the mouse and work on any system. The left "
+            "button is locked because the firmware needs a working left click."
         )
         note.setObjectName("muted")
         note.setWordWrap(True)
-        root.addLayout(layout, 1)
         root.addWidget(note)
+
+        self.apply_buttons_button = QPushButton("Apply button maps")
+        self.apply_buttons_button.clicked.connect(self.apply_buttons)
+        root.addWidget(self.apply_buttons_button)
         return page
+
+    def _fill_action_combo(self, combo: QComboBox, current: bytes | None) -> None:
+        """Fill a combo with every known action, keeping an unknown code intact."""
+        if combo.count() == 0:
+            for label, code in backend.actions.action_table():
+                combo.addItem(label, code.hex())
+            combo.addItem("Custom (raw hex)…", "")
+        if current is None:
+            combo.setCurrentIndex(0)
+            return
+        target = bytes(current).hex()
+        for index in range(combo.count()):
+            if combo.itemData(index) == target:
+                combo.setCurrentIndex(index)
+                return
+        combo.addItem(f"Custom {bytes(current).hex(' ').upper()}", target)
+        combo.setCurrentIndex(combo.count() - 1)
 
     def _restore_settings(self) -> None:
         geometry = self.settings.value("geometry")
@@ -524,10 +572,14 @@ class MainWindow(QMainWindow):
             self.defaults_button,
             self.apply_dpi_button,
             self.apply_rgb_button,
+            self.apply_buttons_button,
+            self.backup_button,
+            self.restore_button,
         ):
             button.setEnabled(not self._busy and self.connected is not False)
         self.apply_dpi_button.setEnabled(enabled)
         self.apply_rgb_button.setEnabled(enabled)
+        self.apply_buttons_button.setEnabled(enabled)
 
     def _poll_connection(self) -> None:
         # The mouse briefly re-enumerates during an apply; ignore that blip.
@@ -598,12 +650,15 @@ class MainWindow(QMainWindow):
         if button:
             button.setChecked(True)
 
-        maps = backend.decode_buttons(config.raw)
-        for name, labels in self.button_labels.items():
-            for label, action in zip(labels, maps[name]):
-                label.setText(action)
+        for name, combos in self.button_combos.items():
+            base = backend.BUTTON_MAP_ADDRS[name]
+            for index, combo in enumerate(combos):
+                offset = base + index * 3
+                self._fill_action_combo(combo, config.raw[offset: offset + 3])
 
         self.led_combo.setCurrentIndex(config.led - 1)
+        self.led_enabled_check.setChecked(config.led_enabled)
+        self.brightness_combo.setCurrentIndex(self.brightness_combo.findData(config.brightness))
         self.speed_slider.setValue(config.speed)
         self._preview_lighting()
         self._set_status("● Mouse connected", "ok")
@@ -636,6 +691,54 @@ class MainWindow(QMainWindow):
         self._show_config(config)
         self.feedback.setText("Original settings restored and verified.")
 
+    def backup_file(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Back up configuration", "x600-config.hex", "Hex dump (*.hex)"
+        )
+        if not path:
+            return
+        try:
+            raw = backend.read_raw()
+            with open(path, "w", encoding="ascii") as handle:
+                handle.write(raw.hex())
+        except OSError as exc:
+            QMessageBox.warning(self, "Back up", f"Could not write the file: {exc}")
+            return
+        except BackendError as exc:
+            QMessageBox.warning(self, "Back up", str(exc))
+            return
+        self.feedback.setText(f"Saved {len(raw)} bytes to {path}.")
+
+    def restore_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Restore configuration", "", "Hex dump (*.hex);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, encoding="ascii") as handle:
+                raw = bytes.fromhex(handle.read())
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Restore", f"Could not read the file: {exc}")
+            return
+        if len(raw) < backend.MIN_REPORT:
+            QMessageBox.warning(self, "Restore", "That file is too short to be a config dump.")
+            return
+        answer = QMessageBox.question(
+            self,
+            "Restore from file",
+            "This overwrites the whole configuration on the mouse. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.feedback.setText("Restoring configuration…")
+        self._start_task(lambda: backend.write_raw(raw), self._show_raw_written)
+
+    def _show_raw_written(self, raw: bytes) -> None:
+        self.refresh()
+
     def apply_dpi(self) -> None:
         stages = tuple(combo.currentData() for combo in self.stage_combos)
         active = self.active_group.checkedId() + 1
@@ -650,9 +753,50 @@ class MainWindow(QMainWindow):
         speed = self.speed_slider.value()
         self.feedback.setText("Applying lighting… this takes a few seconds.")
         self._start_task(
-            lambda: backend.apply_config(led=led, speed=speed),
+            lambda: backend.apply_config(
+                led=led,
+                speed=speed,
+                led_enabled=self.led_enabled_check.isChecked(),
+                brightness=self.brightness_combo.currentData(),
+            ),
             self._show_apply_result,
         )
+
+    def apply_buttons(self) -> None:
+        maps: dict[str, list[bytes]] = {}
+        for name, combos in self.button_combos.items():
+            entries: list[bytes] = []
+            for index, combo in enumerate(combos):
+                code = combo.currentData()
+                if not code:
+                    self.feedback.setText(
+                        f"{name} {backend.BUTTON_LABELS[index]} needs a custom code first."
+                    )
+                    return
+                entries.append(bytes.fromhex(code))
+            maps[name] = entries
+        self.feedback.setText("Writing button maps… this takes a few seconds.")
+        self._start_task(
+            lambda: backend.apply_config(button_maps=maps),
+            self._show_apply_result,
+        )
+
+    def _maybe_custom(self, combo: QComboBox) -> None:
+        if combo.currentData():
+            return
+        text, ok = QInputDialog.getText(
+            self, "Custom action", "Three hex bytes, for example: 02 01 06"
+        )
+        if not ok:
+            combo.setCurrentIndex(0)
+            return
+        try:
+            code = backend.encode_button(text)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Custom action", str(exc))
+            combo.setCurrentIndex(0)
+            return
+        self._fill_action_combo(combo, code)
 
     def _show_apply_result(self, result: backend.ApplyResult) -> None:
         self._show_config(result.verified)
