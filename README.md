@@ -1,8 +1,17 @@
-# HXSJ X600 Linux Configuration
+# HXSJ X600 Linux configuration — native GUI, no Windows software, no Wine
 
 [![tests](https://github.com/F1tixx/x600-linux-config/actions/workflows/tests.yml/badge.svg)](https://github.com/F1tixx/x600-linux-config/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![platform: Linux](https://img.shields.io/badge/platform-Linux-informational)](#install)
+[![USB 1bcf:08a0](https://img.shields.io/badge/USB-1bcf%3A08a0-informational)](#compatibility--also-known-as)
 
-A native GUI for configuring the **HXSJ X600** gaming mouse (`1bcf:08a0`) on Fedora/Linux. It replaces the Windows-only utility and talks to the mouse over its HID feature-report protocol using a bundled helper built from [`spmctrl`](https://github.com/jdev082/spmctrl)'s MIT-licensed code. The GUI itself never runs as root.
+A native Linux GUI to configure the **HXSJ X600** gaming mouse — **without the
+Windows-only utility, Wine, or any driver**. It talks to the mouse over its HID
+feature-report protocol (`1bcf:08a0`) using a bundled helper built from
+[`spmctrl`](https://github.com/jdev082/spmctrl)'s MIT-licensed code. Set the DPI
+stages, RGB lighting and both button maps, and back up or restore the whole
+configuration; every write is read back and verified. The GUI itself never runs as
+root.
 
 > The proprietary Windows `X600 Mouse software.exe` is **not** included in this repository (no redistribution permission). It is not needed.
 
@@ -29,6 +38,15 @@ stage count. Those are **not** implemented: macro storage uses a separate
 transport we have not cracked, the fire-key fields are still undocumented, and
 the stage-count byte was not isolated. See
 [docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md) for exactly what was verified.
+
+## Compatibility / also known as
+
+- **HXSJ X600** gaming mouse, USB `1bcf:08a0`. `lsusb` labels the same hardware
+  *"Sunplus Innovation Technology … Gaming mouse [Philips SPK9304]"*, so it is also
+  sold as the **Sunplus / Philips SPK9304**. If `lsusb | grep 1bcf:08a0` matches, this
+  tool targets your mouse.
+- Tested on Fedora against the hardware above. Other firmware revisions and rebrands of
+  the same USB ID are untested.
 
 ## Install
 
@@ -90,6 +108,38 @@ python3 -m unittest discover -s tests -v
 ```
 
 The tests cover decoding and encoding a real captured configuration dump, checksum handling, verification, error classification and device detection; no hardware is required. For a real-device checklist, see [docs/LINUX-TESTING.md](docs/LINUX-TESTING.md).
+
+## FAQ
+
+**Is there a Linux driver or a Linux version of the HXSJ X600 software?**
+There is no kernel driver and none is needed. The mouse is a standard HID device; this
+userspace GUI speaks its HID feature-report protocol to change DPI, lighting and
+buttons.
+
+**Does it work without the Windows software or Wine?**
+Yes. The vendor tool and Wine are neither used nor required.
+
+**Do I need root?**
+Only once — to install the udev rule that lets your user open the mouse. The GUI itself
+runs as your normal user, never as root.
+
+**Which mouse does it support?**
+The HXSJ X600, USB `1bcf:08a0` (also sold as the Sunplus / Philips SPK9304). Check with
+`lsusb | grep 1bcf:08a0`.
+
+**Can it brick the mouse?**
+No case is known: the configuration is stored separately from the firmware. Back up
+first from the Overview tab; restoring the saved 258-byte dump — or the vendor tool —
+recovers it.
+
+**Does it support macros, fire-key timing or the DPI stage count?**
+No. Those are documented gaps; see [docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md).
+
+## Disclaimer
+
+Reverse-engineering project for **interoperability**. Not affiliated with HXSJ, Sunplus
+or Philips; the vendor software is not distributed here. Writing to the mouse can leave
+it in an odd state — keep a backup and the vendor tool as a fallback.
 
 ## Credits and license
 
