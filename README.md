@@ -4,6 +4,8 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![platform: Linux](https://img.shields.io/badge/platform-Linux-informational)](#install)
 [![USB 1bcf:08a0](https://img.shields.io/badge/USB-1bcf%3A08a0-informational)](#compatibility--also-known-as)
+[![latest release](https://img.shields.io/github/v/release/F1tixx/x600-linux-config)](https://github.com/F1tixx/x600-linux-config/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/F1tixx/x600-linux-config/total)](https://github.com/F1tixx/x600-linux-config/releases)
 
 A native Linux GUI to configure the **HXSJ X600** gaming mouse — **without the
 Windows-only utility, Wine, or any driver**. It talks to the mouse over its HID
@@ -39,6 +41,20 @@ transport we have not cracked, the fire-key fields are still undocumented, and
 the stage-count byte was not isolated. See
 [docs/PROTOCOL-X600.md](docs/PROTOCOL-X600.md) for exactly what was verified.
 
+## Screenshots
+
+**Overview** — the mouse illustration, live RGB accents, current settings and backup/restore.
+
+![Overview tab](docs/img/overview.png)
+
+**DPI stages** — six editable DPI values, bar previews and the active-stage selector.
+
+![DPI stages tab](docs/img/dpi.png)
+
+**Buttons** — editable Mode A / Mode B maps with readable action names.
+
+![Buttons tab](docs/img/buttons.png)
+
 ## Compatibility / also known as
 
 - **HXSJ X600** gaming mouse, USB `1bcf:08a0`. `lsusb` labels the same hardware
@@ -59,6 +75,8 @@ git clone https://github.com/F1tixx/x600-linux-config.git
 cd x600-linux-config
 ./install.sh
 ```
+
+Prefer a packaged source tarball? Download `x600-linux-config-0.3.1.tar.gz` from [Releases](https://github.com/F1tixx/x600-linux-config/releases) and unpack it instead of `git clone`.
 
 `install.sh` builds `tools/x600-io`, asks for `sudo` **once** to install the udev rule, and adds a desktop launcher. Unplug and reconnect the mouse afterwards. Launch it as your normal user:
 
